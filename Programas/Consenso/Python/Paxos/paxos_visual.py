@@ -9,23 +9,14 @@ import random
 import matplotlib.pyplot as plt
 import queue
 
+# ==================
 # ===== CONFIG =====
+# ==================
 NUM_ACCEPTORS = 5
 MAJORITY = NUM_ACCEPTORS // 2 + 1
 FAIL_PROB = 0.2     # Probabilidade de falha de um Acceptor (0.0 a 1.0)
 MESSAGE_DELAY = (0.3, 1.0)
 DELAY_MULTIPLIER = 10  # Multiplicador de atraso para simulação mais lenta ou mais rápida
-
-# ===== VISUAL =====
-plt.ion()
-fig, ax = plt.subplots(figsize=(8, 5))
-plt.title("Simulação Paxos — com falhas", fontsize=14)
-ax.set_xlim(0, 10)
-ax.set_ylim(0, 10)
-ax.axis("off")
-
-proposer_points = []
-acceptor_points = []
 
 # Cores por estado
 COLORS = {
@@ -36,6 +27,9 @@ COLORS = {
     "failed":   "red",
 }
 
+# =============================
+# ===== Variáveis Globais =====
+# =============================
 ui_queue = queue.Queue()
 
 def schedule_ui_update(func):
@@ -90,7 +84,7 @@ class Acceptor:
         self.learner = learner
         self.circle = draw_node(2 + id * 1.2, 3, f"A{id}", COLORS["failed" if self.failed else "idle"])
         acceptor_points.append(self.circle)
-        print(f"\033[95m[ACPT] Acceptor {self.id} iniciado {'(falha)' if self.failed else ''}\033[0m")
+        print(f"\033[95m[ACPT] Acceptor {self.id} instanciado {'(com falha)' if self.failed else ''}\033[0m")
         return
 
     def receive_prepare(self, n: int):
@@ -108,6 +102,7 @@ class Acceptor:
             if self.promised_n is None or n > self.promised_n:
                 self.promised_n = n     # Atualiza o número prometido
                 response = (self.accepted_n, self.accepted_value)
+                print(f'\033[91m[ACPT] A{self.id} prometeu aceitar {self.promised_n}\033[0m]')
             else:
                 return None
         schedule_ui_update(lambda: self.circle.set_color(COLORS["promise"]))
@@ -119,12 +114,20 @@ class Acceptor:
         
         :param n: número da proposta
         :param value: valor a ser aceito
+        :return: True se o Acceptor aceitou a proposta, False, caso contrário
         '''
         if self.failed:
             return False
         with self.lock:
+            # Verifica se já prometeu
             if self.promised_n is not None and n < self.promised_n:
+                # Já prometeu a um valor de proposta maior - recusa a proposta
                 return False
+            # A proposta atual é a 1a ou melhor que a já existente
+            if self.promised_n is None:
+                print(f'\033[91m[ACPT] recebeu a 1a proposta\033[0m')
+            else:
+                print(f'\033[91m[ACPT] recebeu proposta {n} melhor do que a prometida {self.promised_n}\033[0m')
             self.promised_n = n
             self.accepted_n = n
             self.accepted_value = value
@@ -143,7 +146,7 @@ class Learner:
         self.votes = {}
         self.consensus_value = None
         self.lock = threading.Lock()
-        print(f"\033[95m[LEARN] Learner iniciado\033[0m")
+        print(f"\033[95m[LEARN] Learner instanciado\033[0m")
         return
 
     def receive_accept(self, aid, n, value):
@@ -188,13 +191,18 @@ class Proposer(threading.Thread):
         super().__init__()
         self.id = id
         self.value = value
-        self.acceptors = acceptors
-        self.n = id * 10 + random.randint(1, 9)
+
+        self.acceptors:list = acceptors
+        ''' lista de acceptors '''
+
+        self.n:int = id * 10 + random.randint(1, 9)     
+        ''' número da proposta '''
+        
         #self.circle = draw_node(2 + id * 2.5, 8, f"P{id}", COLORS["idle"])
         self.circle = draw_node(0 + id * 1, 8, f"P{id}", COLORS["idle"])
 
         proposer_points.append(self.circle)
-        print(f"\033[94m[PROP] Proposer {self.id} iniciado com valor '{self.value}' (n={self.n})\033[0m")
+        print(f"\033[94m[PROP] Proposer {self.id} instanciado com valor '{self.value}' (n={self.n})\033[0m")
         return
 
     def run(self):
@@ -212,6 +220,7 @@ class Proposer(threading.Thread):
             r = a.receive_prepare(self.n)
             if r is not None:
                 promises.append(r)
+                print(f'\033[94m[PROP] Proposer {self.id} propos {self.n} e recebeu promessa {r}\033[0m]')
 
         if len(promises) < MAJORITY:
             print(f"\033[91m[PROP] P{self.id} aborta (sem maioria de promises)\033[0m")
@@ -231,10 +240,10 @@ class Proposer(threading.Thread):
                 accepted,
                 key=lambda item: item[0]
             )
-
             self.value = highest_value
-
             print(f"\033[93m[PROP] P{self.id} adota {self.value} da proposta n={highest_n}\033[0m")
+        else:
+            print(f'\033[93m[PROP] P{self.id} percebeu que nenhuma proposta foi aceita ainda\033[0m')
 
         # Fase 2 — Accept
         accepted_count = 0
@@ -256,11 +265,22 @@ class Proposer(threading.Thread):
 # ===== MAIN =====
 # ================
 if __name__ == "__main__":
-    # Configurações iniciais
+    # ===== VISUAL =====
+    plt.ion()
+    fig, ax = plt.subplots(figsize=(8, 5))
     plt.title(f"Simulação Paxos — com falhas (N={NUM_ACCEPTORS}, Majority={MAJORITY})", fontsize=14)
+    ax.set_xlim(0, 10)
+    ax.set_ylim(0, 10)
+    ax.axis("off")
 
+    proposer_points = []
+    acceptor_points = []
+
+    print('\033[95m[LEARN] Instanciando Learners\033[0m')
     learner = Learner()
+    print("\033[95m[ACPT] Instanciando Acceptors\033[0m")
     acceptors = [Acceptor(i, learner) for i in range(1, NUM_ACCEPTORS + 1)]
+    print("\033[94m[PROP] Instanciando Proposers\033[0m")
     proposers = [
         Proposer(1, "Valor-A", acceptors),
         Proposer(2, "Valor-B", acceptors),
@@ -283,6 +303,7 @@ if __name__ == "__main__":
 
     plt.draw()
 
+    print("\033[94m[PROP] Iniciando proposers\033[0m")
     for p in proposers:
         p.start()
 
